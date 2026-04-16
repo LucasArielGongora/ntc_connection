@@ -1,0 +1,196 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enums para tipos especificos
+enum UserRole {
+  TECNICO
+  TELEFONISTA
+  SUPERVISOR
+}
+
+enum TipoVisita {
+  INSTALACION
+  SERVICE
+}
+
+enum EstadoVisita {
+  PENDIENTE
+  ASIGNADA
+  EN_CAMINO
+  EN_SITIO
+  COMPLETADA
+  CANCELADA
+  PENDIENTE_REPUESTO
+}
+
+// Modelo de Usuarios (Tecnicos, Telefonistas, Supervisores)
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique @db.VarChar(255)
+  password      String    @db.VarChar(255)
+  nombre        String    @db.VarChar(100)
+  apellido      String    @db.VarChar(100)
+  telefono      String?   @db.VarChar(20)
+  role          UserRole  @default(TECNICO)
+  activo        Boolean   @default(true)
+  
+  // Relaciones
+  visitasAsignadas Visita[] @relation("TecnicoVisitas")
+  visitasCreadas   Visita[] @relation("TelefonistaVisitas")
+  
+  // Timestamps
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+  
+  @@index([email])
+  @@index([role])
+  @@index([activo])
+  @@map("users")
+}
+
+// Modelo de Visitas/Tickets de trabajo
+model Visita {
+  id              String       @id @default(cuid())
+  
+  // Informacion del cliente
+  clienteNombre   String       @db.VarChar(150)
+  clienteTelefono String?      @db.VarChar(20)
+  clienteEmail    String?      @db.VarChar(255)
+  
+  // Direccion y geolocalizacion
+  direccion       String       @db.Text
+  latitud         Decimal?     @db.Decimal(10, 8)
+  longitud        Decimal?     @db.Decimal(11, 8)
+  
+  // Detalles de la visita
+  tipoVisita      TipoVisita
+  descripcion     String?      @db.Text
+  notasTelefonista String?     @db.Text
+  
+  // Estado y fechas
+  estado          EstadoVisita @default(PENDIENTE)
+  fechaProgramada DateTime     @db.Timestamptz(3)
+  fechaCreacion   DateTime     @default(now()) @db.Timestamptz(3)
+  fechaAsignacion DateTime?    @db.Timestamptz(3)
+  fechaInicio     DateTime?    @db.Timestamptz(3)
+  fechaCompletada DateTime?    @db.Timestamptz(3)
+  
+  // Relaciones
+  tecnicoId       String?
+  tecnico         User?        @relation("TecnicoVisitas", fields: [tecnicoId], references: [id])
+  
+  telefonistaId   String
+  telefonista     User         @relation("TelefonistaVisitas", fields: [telefonistaId], references: [id])
+  
+  // Materiales asignados y usados
+  materialesAsignados VisitaMaterial[]
+  
+  // Resultado de la visita (cuando se completa)
+  resultado       ResultadoVisita?
+  
+  // Fotos adjuntas
+  fotos           FotoVisita[]
+  
+  @@index([estado])
+  @@index([tecnicoId])
+  @@index([fechaProgramada])
+  @@index([tipoVisita])
+  @@index([latitud, longitud])
+  @@map("visitas")
+}
+
+// Modelo de Materiales (Catalogo del supervisor)
+model Material {
+  id          String   @id @default(cuid())
+  codigo      String   @unique @db.VarChar(50)
+  nombre      String   @db.VarChar(150)
+  descripcion String?  @db.Text
+  categoria   String?  @db.VarChar(50)
+  stock       Int      @default(0)
+  unidad      String   @db.VarChar(20)
+  precioUnitario Decimal? @db.Decimal(10, 2)
+  activo      Boolean  @default(true)
+  
+  // Relaciones
+  visitas     VisitaMaterial[]
+  
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  
+  @@index([codigo])
+  @@index([categoria])
+  @@index([activo])
+  @@map("materiales")
+}
+
+// Tabla intermedia: Materiales asignados a visitas
+model VisitaMaterial {
+  id            String    @id @default(cuid())
+  
+  visitaId      String
+  visita        Visita    @relation(fields: [visitaId], references: [id], onDelete: Cascade)
+  
+  materialId    String
+  material      Material  @relation(fields: [materialId], references: [id])
+  
+  cantidadAsignada Int   @default(0)
+  cantidadUsada    Int   @default(0)
+  
+  notas         String?   @db.Text
+  
+  @@unique([visitaId, materialId])
+  @@index([visitaId])
+  @@index([materialId])
+  @@map("visita_materiales")
+}
+
+// Resultado de visita completada
+model ResultadoVisita {
+  id              String   @id @default(cuid())
+  
+  visitaId        String   @unique
+  visita          Visita   @relation(fields: [visitaId], references: [id], onDelete: Cascade)
+  
+  trabajoRealizado String   @db.Text
+  diagnostico      String?  @db.Text
+  recomendaciones  String?  @db.Text
+  
+  // Checklist de verificacion
+  equipoFuncionando Boolean @default(false)
+  clienteCapacitado Boolean @default(false)
+  
+  // Firma del cliente (URL a imagen o datos base64)
+  firmaCliente    String?  @db.Text
+  nombreFirma     String?  @db.VarChar(150)
+  
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  
+  @@map("resultados_visita")
+}
+
+// Fotos adjuntas a visitas
+model FotoVisita {
+  id          String   @id @default(cuid())
+  
+  visitaId    String
+  visita      Visita   @relation(fields: [visitaId], references: [id], onDelete: Cascade)
+  
+  url         String   @db.Text
+  tipo        String   @db.VarChar(20)
+  descripcion String?  @db.Text
+  
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  
+  @@index([visitaId])
+  @@index([tipo])
+  @@map("fotos_visita")
+}
